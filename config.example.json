@@ -1,14 +1,23 @@
 {
-  "ssh": {
-    "host": "WINDOWS_RELAY_HOST",
-    "port": 22,
-    "user": "YOUR_AD_USER",
-    "password_env": "PRINT_BRIDGE_PASSWORD"
-  },
-  "print": {
-    "printer_name": "PRINTER_QUEUE_NAME_ON_WINDOWS",
-    "remote_dir": "C:\\Users\\YOUR_AD_USER\\print-bridge-temp",
-    "timeout_seconds": 120
+  "default_printer": "office-ricoh",
+  "printers": {
+    "office-ricoh": {
+      "ssh": {
+        "host": "WINDOWS_RELAY_HOST",
+        "port": 22,
+        "user": "YOUR_AD_USER",
+        "password": "YOUR_SSH_PASSWORD"
+      },
+      "print": {
+        "printer_name": "PRINTER_QUEUE_NAME_ON_WINDOWS",
+        "remote_dir": "C:\\Users\\YOUR_AD_USER\\print-bridge-temp",
+        "timeout_seconds": 120
+      },
+      "verify": {
+        "base_url": "http://PRINTER_HOST",
+        "history_path": "/web/guest/cn/webprinter/jobHistory.cgi"
+      }
+    }
   },
   "convert": {
     "pdftoppm": "/opt/homebrew/bin/pdftoppm",
@@ -20,10 +29,6 @@
     "canvas_width": 1654,
     "canvas_height": 2339,
     "jpeg_quality": 92
-  },
-  "verify": {
-    "base_url": "http://PRINTER_HOST",
-    "history_path": "/web/guest/cn/webprinter/jobHistory.cgi"
   }
 }
 

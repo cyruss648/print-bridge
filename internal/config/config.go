@@ -9,18 +9,19 @@ import (
 )
 
 type Config struct {
-	SSH     SSHConfig     `json:"ssh"`
-	Print   PrintConfig   `json:"print"`
-	Convert ConvertConfig `json:"convert"`
-	Verify  VerifyConfig  `json:"verify"`
+	DefaultPrinter string            `json:"default_printer,omitempty"`
+	Printers       map[string]Config `json:"printers,omitempty"`
+	SSH            SSHConfig         `json:"ssh,omitempty"`
+	Print          PrintConfig       `json:"print,omitempty"`
+	Convert        ConvertConfig     `json:"convert,omitempty"`
+	Verify         VerifyConfig      `json:"verify,omitempty"`
 }
 
 type SSHConfig struct {
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	User         string `json:"user"`
-	PasswordEnv  string `json:"password_env"`
-	PasswordFile string `json:"password_file,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	Password string `json:"password,omitempty"`
 }
 
 type PrintConfig struct {
@@ -73,8 +74,8 @@ func (c Config) Validate() error {
 	if c.SSH.Host == "" || c.SSH.User == "" || c.SSH.Port == 0 {
 		return fmt.Errorf("ssh host, port, and user are required")
 	}
-	if c.SSH.PasswordEnv == "" && c.SSH.PasswordFile == "" {
-		return fmt.Errorf("password_env or password_file is required")
+	if strings.TrimSpace(c.SSH.Password) == "" {
+		return fmt.Errorf("ssh.password is required in the local config file")
 	}
 	if c.Print.PrinterName == "" || c.Print.RemoteDir == "" {
 		return fmt.Errorf("print.printer_name and print.remote_dir are required")
@@ -86,46 +87,108 @@ func (c Config) Validate() error {
 }
 
 func (c Config) Password() (string, error) {
-	if c.SSH.PasswordFile != "" {
-		data, err := os.ReadFile(c.SSH.PasswordFile)
-		if err != nil {
-			return "", fmt.Errorf("read password file: %w", err)
+	if c.SSH.Password == "" {
+		return "", fmt.Errorf("ssh.password is empty")
+	}
+	return c.SSH.Password, nil
+}
+
+func (c Config) SelectPrinter(name string) (Config, error) {
+	if name == "" {
+		name = c.DefaultPrinter
+	}
+	if name == "" && len(c.Printers) == 1 {
+		for only := range c.Printers {
+			name = only
 		}
-		return strings.TrimSpace(string(data)), nil
 	}
-	if c.SSH.PasswordEnv == "" {
-		return "", fmt.Errorf("no password source configured")
+	if name == "" {
+		return c, fmt.Errorf("no printer selected; set default_printer or use --printer")
 	}
-	password := os.Getenv(c.SSH.PasswordEnv)
-	if password == "" {
-		return "", fmt.Errorf("environment variable %s is empty", c.SSH.PasswordEnv)
+	selected, ok := c.Printers[name]
+	if !ok {
+		return c, fmt.Errorf("printer %q not found in config", name)
 	}
-	return password, nil
+	if selected.SSH.Host == "" {
+		selected.SSH = c.SSH
+	}
+	if selected.Print.PrinterName == "" {
+		selected.Print.PrinterName = c.Print.PrinterName
+	}
+	if selected.Print.RemoteDir == "" {
+		selected.Print.RemoteDir = c.Print.RemoteDir
+	}
+	if selected.Print.TimeoutSeconds == 0 {
+		selected.Print.TimeoutSeconds = c.Print.TimeoutSeconds
+	}
+	if selected.Convert == (ConvertConfig{}) {
+		selected.Convert = c.Convert
+	}
+	if selected.Verify == (VerifyConfig{}) {
+		selected.Verify = c.Verify
+	}
+	if selected.Convert.Pdftoppm == "" {
+		selected.Convert.Pdftoppm = c.Convert.Pdftoppm
+	}
+	if selected.Convert.Magick == "" {
+		selected.Convert.Magick = c.Convert.Magick
+	}
+	if selected.Convert.Identify == "" {
+		selected.Convert.Identify = c.Convert.Identify
+	}
+	if selected.Convert.DPI == 0 {
+		selected.Convert.DPI = c.Convert.DPI
+	}
+	if selected.Convert.MaxWidth == 0 {
+		selected.Convert.MaxWidth = c.Convert.MaxWidth
+	}
+	if selected.Convert.MaxHeight == 0 {
+		selected.Convert.MaxHeight = c.Convert.MaxHeight
+	}
+	if selected.Convert.CanvasWidth == 0 {
+		selected.Convert.CanvasWidth = c.Convert.CanvasWidth
+	}
+	if selected.Convert.CanvasHeight == 0 {
+		selected.Convert.CanvasHeight = c.Convert.CanvasHeight
+	}
+	if selected.Convert.JPEGQuality == 0 {
+		selected.Convert.JPEGQuality = c.Convert.JPEGQuality
+	}
+	selected.DefaultPrinter = name
+	return selected, nil
 }
 
 func ApplyDefaults(cfg *Config) {
-	if cfg.SSH.Port == 0 {
-		cfg.SSH.Port = 22
+	applyDefaultsTo(&cfg.SSH, &cfg.Print, &cfg.Convert)
+	for name, printer := range cfg.Printers {
+		applyDefaultsTo(&printer.SSH, &printer.Print, &printer.Convert)
+		cfg.Printers[name] = printer
 	}
-	if cfg.Print.TimeoutSeconds == 0 {
-		cfg.Print.TimeoutSeconds = 120
+}
+
+func applyDefaultsTo(ssh *SSHConfig, printCfg *PrintConfig, convert *ConvertConfig) {
+	if ssh.Port == 0 {
+		ssh.Port = 22
 	}
-	if cfg.Convert.DPI == 0 {
-		cfg.Convert.DPI = 200
+	if printCfg.TimeoutSeconds == 0 {
+		printCfg.TimeoutSeconds = 120
 	}
-	if cfg.Convert.MaxWidth == 0 {
-		cfg.Convert.MaxWidth = 1600
+	if convert.DPI == 0 {
+		convert.DPI = 200
 	}
-	if cfg.Convert.MaxHeight == 0 {
-		cfg.Convert.MaxHeight = 2200
+	if convert.MaxWidth == 0 {
+		convert.MaxWidth = 1600
 	}
-	if cfg.Convert.CanvasWidth == 0 {
-		cfg.Convert.CanvasWidth = 1654
+	if convert.MaxHeight == 0 {
+		convert.MaxHeight = 2200
 	}
-	if cfg.Convert.CanvasHeight == 0 {
-		cfg.Convert.CanvasHeight = 2339
+	if convert.CanvasWidth == 0 {
+		convert.CanvasWidth = 1654
 	}
-	if cfg.Convert.JPEGQuality == 0 {
-		cfg.Convert.JPEGQuality = 92
+	if convert.CanvasHeight == 0 {
+		convert.CanvasHeight = 2339
+	}
+	if convert.JPEGQuality == 0 {
+		convert.JPEGQuality = 92
 	}
 }
