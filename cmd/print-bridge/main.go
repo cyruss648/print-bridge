@@ -39,7 +39,7 @@ func run() error {
 	fs.BoolVar(&opts.keepWork, "keep-work", false, "keep converted temporary files")
 	fs.BoolVar(&opts.jsonOutput, "json", false, "print machine-readable output")
 	fs.IntVar(&opts.verifyTries, "verify-tries", 6, "number of job history checks")
-	fs.StringVar(&opts.configPath, "config", "", "config path (default: ~/.config/print-bridge/config.json)")
+	fs.StringVar(&opts.configPath, "config", "", "config path (overrides PRINT_BRIDGE_CONFIG, then ../config/config.json relative to the executable directory if it is bin and the file exists, then ~/.config/print-bridge/config.json)")
 	fs.StringVar(&opts.printerName, "printer", "", "printer profile name from config")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -63,7 +63,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cfgpkg.ApplyDefaults(&cfg)
 	printerConfig, err := cfg.SelectPrinter(opts.printerName)
 	if err != nil {
 		return err
@@ -113,11 +112,14 @@ func run() error {
 	var results []verify.Result
 	if !opts.noVerify {
 		results, err = verify.Wait(cfg.Verify, cfg.SSH.User, jobs, opts.verifyTries, 2*time.Second)
-		if err != nil {
-			return err
-		}
 	}
-	return emitResult(opts.jsonOutput, jobs, results, opts.noVerify)
+	if outputErr := emitResult(opts.jsonOutput, jobs, results, opts.noVerify); outputErr != nil {
+		return fmt.Errorf("submitted %d jobs; failed to report status: %w", len(jobs), outputErr)
+	}
+	if err != nil {
+		return fmt.Errorf("submitted %d jobs; verification failed, check history before retrying: %w", len(jobs), err)
+	}
+	return nil
 }
 
 func emitPlan(asJSON bool, cfg cfgpkg.Config, jobs []convert.Job, workDir string) error {
@@ -144,9 +146,13 @@ func emitPlan(asJSON bool, cfg cfgpkg.Config, jobs []convert.Job, workDir string
 
 func emitResult(asJSON bool, jobs []convert.Job, results []verify.Result, noVerify bool) error {
 	if asJSON {
+		verified := !noVerify && len(results) == len(jobs)
+		for _, result := range results {
+			verified = verified && result.Matched
+		}
 		data, err := json.MarshalIndent(map[string]any{
 			"submitted": len(jobs),
-			"verified":  !noVerify,
+			"verified":  verified,
 			"results":   results,
 		}, "", "  ")
 		if err != nil {

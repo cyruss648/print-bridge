@@ -1,0 +1,4 @@
+interface:
+  display_name: "Print Bridge 中转打印"
+  short_description: "在 Mac 上预演或通过 Windows 打印 PDF 和图片，核对理光作业状态"
+  default_prompt: "使用 $print-bridge 离线预演指定文件，列出页数和方向。"

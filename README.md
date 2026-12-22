@@ -4,7 +4,9 @@
 
 ## 配置文件
 
-默认配置文件是 ~/.config/print-bridge/config.json，必须保持 0600 权限。密码直接写在配置文件的 ssh.password 字段中。仓库示例见 config.example.json。路径也可通过 --config 指定。
+将程序放在 `bin/print-bridge`，将私有配置放在同级的 `config/config.json`，权限设为 `0600`。从任意工作目录启动都能按程序位置找到配置。路径优先级为 `--config`、`PRINT_BRIDGE_CONFIG`、程序所在 bin 目录的 `../config/config.json`、`~/.config/print-bridge/config.json`。密码写入 `ssh.password`。示例见 [config.example.json](config.example.json)。
+
+Windows OpenSSH 需启用 SFTP，登录用户需具备远程目录写入和队列打印权限。每个文件经 SFTP 上传并核对大小，全部成功后才通过 PowerShell 提交一次。`print.timeout_seconds` 默认 120 秒，分别限制 SFTP 初始化、每份文件上传和整批提交。提交超时后先查询队列和设备历史，避免重复打印。
 
 配置文件支持多个命名打印机。每个 printers.<name> 保存一套完整的 Windows 中转机、打印队列、远程目录和打印机校验地址。default_printer 指定默认项，也可以运行时通过 --printer 选择。
 
@@ -43,4 +45,4 @@ print-bridge --printer office-ricoh /path/to/file-or-directory
 
 ## 安全
 
-仓库不含真实账号、密码和内网地址。真实配置只保存在本机 ~/.config/print-bridge/config.json。
+仓库不含真实账号、密码和内网地址。请将真实配置保存在仓库外。

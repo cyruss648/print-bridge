@@ -4,20 +4,24 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
 	cfgpkg "github.com/cyruss648/print-bridge/internal/config"
 	"github.com/cyruss648/print-bridge/internal/convert"
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
 type Client struct {
-	client   *ssh.Client
-	cfg      cfgpkg.Config
-	password string
+	client    *ssh.Client
+	cfg       cfgpkg.Config
+	transport net.Conn
+	timeout   time.Duration
 }
 
 func Connect(cfg cfgpkg.Config, password string) (*Client, error) {
@@ -27,12 +31,30 @@ func Connect(cfg cfgpkg.Config, password string) (*Client, error) {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
-	addr := fmt.Sprintf("%s:%d", cfg.SSH.Host, cfg.SSH.Port)
-	client, err := ssh.Dial("tcp", addr, config)
+	addr := net.JoinHostPort(strings.Trim(cfg.SSH.Host, "[]"), strconv.Itoa(cfg.SSH.Port))
+	conn, err := net.DialTimeout("tcp", addr, config.Timeout)
 	if err != nil {
-		return nil, fmt.Errorf("ssh dial %s: %w", addr, err)
+		return nil, fmt.Errorf("ssh dial: %w", err)
 	}
-	return &Client{client: client, cfg: cfg, password: password}, nil
+	if err := conn.SetDeadline(time.Now().Add(config.Timeout)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	sshConn, channels, requests, err := ssh.NewClientConn(conn, addr, config)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("ssh handshake: %w", err)
+	}
+	timeout := time.Duration(cfg.Print.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	return &Client{
+		client:    ssh.NewClient(sshConn, channels, requests),
+		transport: conn,
+		cfg:       cfg,
+		timeout:   timeout,
+	}, nil
 }
 
 func (c *Client) Close() error {
@@ -54,68 +76,70 @@ func (c *Client) Run(command string) (string, error) {
 	return stdout.String(), nil
 }
 
-func (c *Client) EnsureRemoteDir() error {
-	command := fmt.Sprintf("powershell -NoProfile -NonInteractive -Command \"New-Item -ItemType Directory -Force -Path '%s' | Out-Null; Write-Output REMOTE_DIR_READY\"", escapePowerShellSingleQuoted(c.cfg.Print.RemoteDir))
-	out, err := c.Run(command)
-	if err != nil {
+// Bound the underlying socket: a stalled SSH channel can also block Close.
+func (c *Client) deadline() error {
+	return c.transport.SetDeadline(time.Now().Add(c.timeout))
+}
+
+func (c *Client) UploadAndPrint(jobs []convert.Job) error {
+	if err := c.deadline(); err != nil {
 		return err
 	}
-	if !strings.Contains(out, "REMOTE_DIR_READY") {
-		return fmt.Errorf("remote dir not ready: %s", strings.TrimSpace(out))
+	files, err := sftp.NewClient(c.client)
+	if err != nil {
+		return fmt.Errorf("start SFTP: %w", err)
+	}
+	defer files.Close()
+	dir := strings.ReplaceAll(c.cfg.Print.RemoteDir, "\\", "/")
+	if err := files.MkdirAll(dir); err != nil {
+		return fmt.Errorf("prepare SFTP directory: %w", err)
+	}
+	for _, job := range jobs {
+		if err := c.deadline(); err != nil {
+			return err
+		}
+		if err := upload(files, dir, job); err != nil {
+			return fmt.Errorf("SFTP upload %s: %w", job.Name, err)
+		}
+	}
+	if err := c.deadline(); err != nil {
+		return err
+	}
+	if err := c.print(jobs); err != nil {
+		return fmt.Errorf("submission uncertain; check queue before retrying: %w", err)
 	}
 	return nil
 }
 
-func (c *Client) UploadAndPrint(jobs []convert.Job) error {
-	if err := c.EnsureRemoteDir(); err != nil {
-		return err
-	}
-	for _, job := range jobs {
-		if err := c.upload(job); err != nil {
-			return err
-		}
-	}
-	return c.print(jobs)
-}
-
-func (c *Client) upload(job convert.Job) error {
+func upload(files *sftp.Client, dir string, job convert.Job) error {
 	local, err := os.Open(job.LocalPath)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", job.LocalPath, err)
+		return err
 	}
 	defer local.Close()
-	remotePath := remoteJoin(c.cfg.Print.RemoteDir, job.Name)
-	command := fmt.Sprintf("powershell -NoProfile -NonInteractive -Command \"$p='%s'; [IO.File]::WriteAllBytes($p,[Convert]::FromBase64String([Console]::In.ReadToEnd())); Write-Output ('UPLOADED '+$p)\"", escapePowerShellSingleQuoted(remotePath))
-	session, err := c.client.NewSession()
+	info, err := local.Stat()
 	if err != nil {
 		return err
 	}
-	defer session.Close()
-	stdin, err := session.StdinPipe()
+	remotePath := path.Join(dir, path.Base(job.Name))
+	remote, err := files.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return err
 	}
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-	if err := session.Start(command); err != nil {
-		return err
+	written, copyErr := io.Copy(remote, local)
+	closeErr := remote.Close()
+	if copyErr != nil {
+		return copyErr
 	}
-	data, err := io.ReadAll(local)
+	if closeErr != nil {
+		return closeErr
+	}
+	stat, err := files.Stat(remotePath)
 	if err != nil {
 		return err
 	}
-	if _, err := stdin.Write(encodeBase64Bytes(data)); err != nil {
-		return err
-	}
-	if err := stdin.Close(); err != nil {
-		return err
-	}
-	if err := session.Wait(); err != nil {
-		return fmt.Errorf("upload %s: %w: %s", job.Name, err, strings.TrimSpace(stderr.String()))
-	}
-	if !strings.Contains(stdout.String(), "UPLOADED") {
-		return fmt.Errorf("upload response missing for %s: %s", job.Name, strings.TrimSpace(stdout.String()))
+	if written != info.Size() || stat.Size() != written {
+		return fmt.Errorf("size mismatch: local %d, transferred %d, remote %d", info.Size(), written, stat.Size())
 	}
 	return nil
 }
@@ -141,7 +165,7 @@ func buildPrintScript(remoteDir, printerName string, jobs []convert.Job) string 
 	b.WriteString("Add-Type -AssemblyName System.Drawing\n")
 	b.WriteString("$jobs=@(\n")
 	for _, job := range jobs {
-		fmt.Fprintf(&b, "  @{Name='%s'; Landscape=%t}\n", escapePowerShellSingleQuoted(job.Name), job.Landscape)
+		fmt.Fprintf(&b, "  @{Name='%s'; Landscape=$%t}\n", escapePowerShellSingleQuoted(job.Name), job.Landscape)
 	}
 	b.WriteString(")\n")
 	b.WriteString("foreach($job in $jobs){\n")
@@ -152,23 +176,19 @@ func buildPrintScript(remoteDir, printerName string, jobs []convert.Job) string 
 	b.WriteString("  $pd.PrinterSettings.PrinterName=$printer\n")
 	b.WriteString("  if(-not $pd.PrinterSettings.IsValid){ $img.Dispose(); throw 'Invalid printer' }\n")
 	b.WriteString("  $script:imgToPrint=$img\n")
-	b.WriteString("  $pd.DocumentName='print-bridge-'+$job.Name\n")
+	b.WriteString("  $pd.PrintController=New-Object System.Drawing.Printing.StandardPrintController\n")
+	b.WriteString("  $pd.DocumentName=$job.Name\n")
 	b.WriteString("  $pd.PrinterSettings.Copies=1\n")
-	b.WriteString("  $pd.PrinterSettings.DefaultPageSettings.Landscape=[bool]$job.Landscape\n")
+	b.WriteString("  $pd.DefaultPageSettings.Landscape=[bool]$job.Landscape\n")
 	b.WriteString("  $h={ param($s,$e) $e.Graphics.DrawImage($script:imgToPrint,$e.PageBounds); $e.HasMorePages=$false }\n")
 	b.WriteString("  $pd.add_PrintPage($h)\n")
-	b.WriteString("  $pd.Print()\n")
-	b.WriteString("  $pd.remove_PrintPage($h)\n")
-	b.WriteString("  $img.Dispose()\n")
+	b.WriteString("  try { $pd.Print() } finally {\n")
+	b.WriteString("    $pd.remove_PrintPage($h)\n    $pd.Dispose()\n")
+	b.WriteString("    $img.Dispose()\n  }\n")
 	b.WriteString("  Write-Output ('SUBMITTED '+$job.Name)\n")
 	b.WriteString("}\n")
 	b.WriteString("Write-Output 'ALL_SUBMITTED'\n")
 	return b.String()
-}
-
-func remoteJoin(dir, name string) string {
-	dir = strings.TrimRight(dir, "\\/")
-	return dir + "\\" + path.Base(name)
 }
 
 func escapePowerShellSingleQuoted(s string) string {

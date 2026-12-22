@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,8 +49,21 @@ type VerifyConfig struct {
 }
 
 func DefaultPath() (string, error) {
+	return defaultPath(os.Executable, os.Stat)
+}
+
+func defaultPath(executable func() (string, error), stat func(string) (os.FileInfo, error)) (string, error) {
 	if p := strings.TrimSpace(os.Getenv("PRINT_BRIDGE_CONFIG")); p != "" {
 		return p, nil
+	}
+	exe, err := executable()
+	if err == nil && filepath.Base(filepath.Dir(exe)) == "bin" {
+		path := filepath.Join(filepath.Dir(exe), "..", "config", "config.json")
+		if _, err := stat(path); err == nil {
+			return path, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("check bundled config: %w", err)
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	cfgpkg "github.com/cyruss648/print-bridge/internal/config"
 )
@@ -50,13 +50,14 @@ func Prepare(inputs []string, workDir string, cfg cfgpkg.ConvertConfig) ([]Job, 
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return nil, err
 	}
-	stamp := time.Now().Format("20060102-150405")
+	// Keep names short for printer history and unique across concurrent batches.
+	batchID := rand.Text()[:12]
 	var jobs []Job
 	for i, input := range inputs {
 		ext := strings.ToLower(filepath.Ext(input))
 		switch ext {
 		case ".pdf":
-			pageJobs, err := preparePDF(input, workDir, cfg, i+1, stamp)
+			pageJobs, err := preparePDF(input, workDir, cfg, i+1, batchID)
 			if err != nil {
 				return nil, err
 			}
@@ -66,7 +67,7 @@ func Prepare(inputs []string, workDir string, cfg cfgpkg.ConvertConfig) ([]Job, 
 			if err != nil {
 				return nil, err
 			}
-			out := filepath.Join(workDir, fmt.Sprintf("PB%s-J%03d.jpg", stamp, i+1))
+			out := filepath.Join(workDir, fmt.Sprintf("PB%s-J%03d.jpg", batchID, i+1))
 			if err := rasterizeImage(cfg.Magick, input, out, landscape, cfg); err != nil {
 				return nil, err
 			}
@@ -78,8 +79,8 @@ func Prepare(inputs []string, workDir string, cfg cfgpkg.ConvertConfig) ([]Job, 
 	return jobs, nil
 }
 
-func preparePDF(input, workDir string, cfg cfgpkg.ConvertConfig, index int, stamp string) ([]Job, error) {
-	prefix := filepath.Join(workDir, fmt.Sprintf("PB%s-P%03d", stamp, index))
+func preparePDF(input, workDir string, cfg cfgpkg.ConvertConfig, index int, batchID string) ([]Job, error) {
+	prefix := filepath.Join(workDir, fmt.Sprintf("PB%s-P%03d", batchID, index))
 	cmd := exec.Command(cfg.Pdftoppm, "-r", strconv.Itoa(cfg.DPI), "-png", input, prefix)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("pdftoppm %s: %v: %s", input, err, strings.TrimSpace(string(out)))
@@ -91,7 +92,7 @@ func preparePDF(input, workDir string, cfg cfgpkg.ConvertConfig, index int, stam
 	sort.Strings(matches)
 	var jobs []Job
 	for i, page := range matches {
-		out := filepath.Join(workDir, fmt.Sprintf("PB%s-P%03d-%03d.jpg", stamp, index, i+1))
+		out := filepath.Join(workDir, fmt.Sprintf("PB%s-P%03d-%03d.jpg", batchID, index, i+1))
 		if err := rasterizeImage(cfg.Magick, page, out, false, cfg); err != nil {
 			return nil, err
 		}

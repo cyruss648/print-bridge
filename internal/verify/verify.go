@@ -44,43 +44,40 @@ var cellPattern = regexp.MustCompile("(?s)<t[dh][^>]*>(.*?)</t[dh]>")
 var tagPattern = regexp.MustCompile("<[^>]+>")
 
 func Wait(cfg cfgpkg.VerifyConfig, user string, jobs []convert.Job, attempts int, interval time.Duration) ([]Result, error) {
+	results := make([]Result, len(jobs))
+	for i, job := range jobs {
+		results[i].Name = job.Name
+	}
 	if cfg.BaseURL == "" || cfg.HistoryPath == "" {
-		return nil, fmt.Errorf("verify.base_url and verify.history_path are required")
+		return results, fmt.Errorf("verify.base_url and verify.history_path are required")
 	}
 	url := strings.TrimRight(cfg.BaseURL, "/") + "/" + strings.TrimLeft(cfg.HistoryPath, "/")
-	want := make(map[string]bool, len(jobs))
-	for _, job := range jobs {
-		want[job.Name] = true
-	}
-	var results []Result
+	client := &http.Client{Timeout: 10 * time.Second}
 	for attempt := 0; attempt < attempts; attempt++ {
-		resp, err := http.Get(url)
+		resp, err := client.Get(url)
 		if err != nil {
-			return nil, fmt.Errorf("GET %s: %w", url, err)
+			return results, fmt.Errorf("GET %s: %w", url, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return results, fmt.Errorf("job history: %s", resp.Status)
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			return nil, err
+			return results, err
 		}
 		rows := parseRows(string(body))
-		results = results[:0]
-		for name := range want {
-			row, found := rows[name]
-			r := Result{Name: name, Found: found}
-			if found {
-				r.JobID = row.id
-				r.Status = row.status
-				r.User = row.user
-				r.Matched = strings.Contains(row.status, "打印完成") && strings.EqualFold(strings.TrimSpace(row.user), strings.TrimSpace(user))
-			}
-			results = append(results, r)
-		}
 		allMatched := len(results) > 0
-		for _, r := range results {
-			if !r.Matched {
-				allMatched = false
+		for i, job := range jobs {
+			row, found := rows[job.Name]
+			if found {
+				results[i] = Result{
+					Name: job.Name, JobID: row.id, Status: row.status, User: row.user, Found: true,
+					Matched: strings.Contains(row.status, "打印完成") && strings.EqualFold(strings.TrimSpace(row.user), strings.TrimSpace(user)),
+				}
 			}
+			allMatched = allMatched && results[i].Matched
 		}
 		if allMatched {
 			return results, nil
