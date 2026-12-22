@@ -19,6 +19,16 @@
       }
     }
   },
+  "layout": {
+    "paper": "A4",
+    "orientation": "auto",
+    "scale": "fit",
+    "alignment": "center",
+    "margin_mm": 10,
+    "detect_content": true,
+    "allow_upscale": true,
+    "auto_crop": false
+  },
   "convert": {
     "pdftoppm": "/opt/homebrew/bin/pdftoppm",
     "magick": "/opt/homebrew/bin/magick",

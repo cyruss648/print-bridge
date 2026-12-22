@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,14 +42,16 @@ func TestRasterizeImageUsesLandscapeCanvas(t *testing.T) {
 	}
 	out := filepath.Join(dir, "out.jpg")
 	cfg := cfgpkg.ConvertConfig{Magick: magick, MaxWidth: 1600, MaxHeight: 2200, CanvasWidth: 1654, CanvasHeight: 2339, JPEGQuality: 92}
-	if err := rasterizeImage(magick, input, out, true, cfg); err != nil {
+	if _, err := preparePage(input, input, out, cfg); err != nil {
 		t.Fatal(err)
 	}
-	landscape, err := isLandscape("/opt/homebrew/bin/identify", out)
+	file, err := os.Open(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !landscape {
-		t.Fatal("expected landscape output")
+	defer file.Close()
+	dimensions, err := jpeg.DecodeConfig(file)
+	if err != nil || dimensions.Width != cfg.CanvasHeight || dimensions.Height != cfg.CanvasWidth {
+		t.Fatalf("expected landscape canvas, got %+v, %v", dimensions, err)
 	}
 }

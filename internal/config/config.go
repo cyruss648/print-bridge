@@ -15,6 +15,7 @@ type Config struct {
 	SSH            SSHConfig         `json:"ssh,omitempty"`
 	Print          PrintConfig       `json:"print,omitempty"`
 	Convert        ConvertConfig     `json:"convert,omitempty"`
+	Layout         LayoutConfig      `json:"layout,omitempty"`
 	Verify         VerifyConfig      `json:"verify,omitempty"`
 }
 
@@ -32,15 +33,16 @@ type PrintConfig struct {
 }
 
 type ConvertConfig struct {
-	Pdftoppm     string `json:"pdftoppm"`
-	Magick       string `json:"magick"`
-	Identify     string `json:"identify"`
-	DPI          int    `json:"dpi"`
-	MaxWidth     int    `json:"max_width"`
-	MaxHeight    int    `json:"max_height"`
-	CanvasWidth  int    `json:"canvas_width"`
-	CanvasHeight int    `json:"canvas_height"`
-	JPEGQuality  int    `json:"jpeg_quality"`
+	Layout       LayoutConfig `json:"-"`
+	Pdftoppm     string       `json:"pdftoppm"`
+	Magick       string       `json:"magick"`
+	Identify     string       `json:"identify"`
+	DPI          int          `json:"dpi"`
+	MaxWidth     int          `json:"max_width"`
+	MaxHeight    int          `json:"max_height"`
+	CanvasWidth  int          `json:"canvas_width"`
+	CanvasHeight int          `json:"canvas_height"`
+	JPEGQuality  int          `json:"jpeg_quality"`
 }
 
 type VerifyConfig struct {
@@ -85,6 +87,9 @@ func Load(path string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if err := c.Layout.Validate(); err != nil {
+		return err
+	}
 	if c.SSH.Host == "" || c.SSH.User == "" || c.SSH.Port == 0 {
 		return fmt.Errorf("ssh host, port, and user are required")
 	}
@@ -94,8 +99,8 @@ func (c Config) Validate() error {
 	if c.Print.PrinterName == "" || c.Print.RemoteDir == "" {
 		return fmt.Errorf("print.printer_name and print.remote_dir are required")
 	}
-	if c.Convert.Pdftoppm == "" || c.Convert.Magick == "" || c.Convert.Identify == "" {
-		return fmt.Errorf("convert.pdftoppm, convert.magick, and convert.identify are required")
+	if c.Convert.Pdftoppm == "" || c.Convert.Magick == "" {
+		return fmt.Errorf("convert.pdftoppm and convert.magick are required")
 	}
 	return nil
 }
@@ -168,13 +173,18 @@ func (c Config) SelectPrinter(name string) (Config, error) {
 	if selected.Convert.JPEGQuality == 0 {
 		selected.Convert.JPEGQuality = c.Convert.JPEGQuality
 	}
+	selected.Layout.inherit(c.Layout)
 	selected.DefaultPrinter = name
 	return selected, nil
 }
 
 func ApplyDefaults(cfg *Config) {
+	cfg.Layout.applyDefaults()
+	cfg.Convert.Layout = cfg.Layout
 	applyDefaultsTo(&cfg.SSH, &cfg.Print, &cfg.Convert)
 	for name, printer := range cfg.Printers {
+		printer.Layout.inherit(cfg.Layout)
+		printer.Convert.Layout = printer.Layout
 		applyDefaultsTo(&printer.SSH, &printer.Print, &printer.Convert)
 		cfg.Printers[name] = printer
 	}

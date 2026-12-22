@@ -22,6 +22,8 @@ type options struct {
 	verifyTries int
 	configPath  string
 	printerName string
+	orientation string
+	scale       string
 }
 
 func main() {
@@ -41,6 +43,20 @@ func run() error {
 	fs.IntVar(&opts.verifyTries, "verify-tries", 6, "number of job history checks")
 	fs.StringVar(&opts.configPath, "config", "", "config path (overrides PRINT_BRIDGE_CONFIG, then ../config/config.json relative to the executable directory if it is bin and the file exists, then ~/.config/print-bridge/config.json)")
 	fs.StringVar(&opts.printerName, "printer", "", "printer profile name from config")
+	fs.Func("orientation", "override layout orientation (auto, portrait, landscape)", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("orientation cannot be empty")
+		}
+		opts.orientation = value
+		return (cfgpkg.LayoutConfig{Orientation: value}).Validate()
+	})
+	fs.Func("scale", "override layout scale (fit, original)", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("scale cannot be empty")
+		}
+		opts.scale = value
+		return (cfgpkg.LayoutConfig{Scale: value}).Validate()
+	})
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -68,6 +84,12 @@ func run() error {
 		return err
 	}
 	cfg = printerConfig
+	if opts.orientation != "" {
+		cfg.Layout.Orientation = opts.orientation
+	}
+	if opts.scale != "" {
+		cfg.Layout.Scale = opts.scale
+	}
 	cfgpkg.ApplyDefaults(&cfg)
 	if err := cfg.Validate(); err != nil {
 		return err
