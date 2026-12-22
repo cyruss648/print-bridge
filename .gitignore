@@ -1,7 +1,26 @@
-/print-bridge
-/dist/
-*.test
-.env
-*.key
-config.example.local.json
+# macOS and local builds
+.DS_Store
+.build/
+*.app/
+*.dSYM/
+dist/
 
+# Local printer settings, credentials and working copies
+config/
+config.json
+config.*.json
+.saving-*/
+.env
+.env.*
+.ssh/
+*.key
+*.pem
+*.p12
+*.pfx
+*.keychain*
+id_rsa
+id_ecdsa
+id_ed25519
+
+# Previews and exported documents
+outputs/

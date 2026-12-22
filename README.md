@@ -1,66 +1,76 @@
-# print-bridge
+# Print Bridge
 
-把 macOS 本地文件通过 Windows 中转机提交到 Ricoh 打印机队列的命令行工具。
+Print Bridge 是一个 macOS 打印预览客户端。可以把发票、报销单和图片放在一起，检查逐页横纵向、调整版面，导出一份 A4 PDF，或者交给 Windows 上已有的打印队列和驱动输出。
 
-## 配置文件
+**添加文件、预览、设置、导出和打开打印确认页都在本机完成。** 只有在确认页点击“发送到打印机”才会连接 Windows。没有中转机时也能预览和导出。
 
-将程序放在 `bin/print-bridge`，将私有配置放在同级的 `config/config.json`，权限设为 `0600`。从任意工作目录启动都能按程序位置找到配置。路径优先级为 `--config`、`PRINT_BRIDGE_CONFIG`、程序所在 bin 目录的 `../config/config.json`、`~/.config/print-bridge/config.json`。密码写入 `ssh.password`。示例见 [config.example.json](config.example.json)。
+## 从文件到纸张
 
-Windows OpenSSH 需启用 SFTP，登录用户需具备远程目录写入和队列打印权限。每个文件经 SFTP 上传并核对大小，全部成功后才通过 PowerShell 按页序提交，长命令会分批执行。`print.timeout_seconds` 默认 120 秒，分别限制 SFTP 初始化、每份文件上传和每批提交。提交超时后先查询队列和设备历史，避免重复打印。
+1. 打开 `Print Bridge.app`，将文件拖入窗口，或按 **⌘O** 添加文件和文件夹。可从访达的“打开方式”打开 PDF、JPEG、PNG。其他格式请先从 WPS 或 Office 导出为 PDF。
+2. 在左侧核对文件和页码。文件名旁的菜单支持上移、下移、在访达中显示和从列表移除。添加文件夹时只读取首层可见文件，按文件名自然排序。相同路径会去重。留意跳过提示和无法预览的文件。
+3. 在右侧选择打印机和范围。可以选择全部、当前页、奇数页、偶数页，或者输入 `1,3-5`。页码按左侧跨文件连续编号，重复页自动合并，选中页按列表顺序输出。
+4. 检查中间预览和右下角张数。**⌘S** 导出选中内容。**⌘P** 打开确认页，核对目标、正反面、来源、份数和纸张数。按 Esc 返回调整，确认无误后再点击“发送到打印机”。
 
-配置文件支持多个命名打印机。每个 printers.<name> 保存一套完整的 Windows 中转机、打印队列、远程目录和打印机校验地址。default_printer 指定默认项，也可以运行时通过 --printer 选择。
+### 排版选项
 
-示例结构：
-
-```json
-{
-  "default_printer": "office-ricoh",
-  "printers": {
-    "office-ricoh": {
-      "ssh": {"host": "WINDOWS_RELAY_HOST", "port": 22, "user": "YOUR_AD_USER", "password": "YOUR_SSH_PASSWORD"},
-      "print": {"printer_name": "QUEUE_NAME", "remote_dir": "C:\\Users\\YOUR_AD_USER\\print-bridge-temp"},
-      "verify": {"base_url": "http://PRINTER_HOST", "history_path": "/web/guest/cn/webprinter/jobHistory.cgi"}
-    }
-  },
-  "convert": {"pdftoppm": "/opt/homebrew/bin/pdftoppm", "magick": "/opt/homebrew/bin/magick", "identify": "/opt/homebrew/bin/identify"}
-}
-```
-
-## 智能排版
-
-默认逐页分析 PDF 渲染结果与校正 EXIF 方向后的图片。程序按非白内容的外接矩形选择横纵向。空白页、内容外接矩形面积小于页面 5%、短边小于纸张短边 5% 或长短边相差不超过 5% 时沿用页面方向。混合方向的 PDF 按原页序提交。
-
-默认使用 A4、等比例适配、居中和 10 mm 安全边距。方向一致时先按整页等比缩放，再重新分配外围纯白区域以居中。方向冲突时先去除外围纯白区域，再按内容范围缩放。方向识别容差只用于判断方向，浅色印章和文字仍保留。Windows 端要求驱动提供 A4 纸型。旧配置会自动使用这些默认值。设置零边距时仍受设备可打印范围限制。
-
-在 [config.example.json](config.example.json) 中查看 `layout`。命令行参数优先于打印机配置，打印机配置优先于全局配置。
-
-| 参数 | 用法 |
+| 选项 | 效果 |
 | --- | --- |
-| `orientation` | `auto` 逐页判断，`portrait` 或 `landscape` 固定纸张方向 |
-| `scale` | `fit` 等比适配，`original` 只缩小超出范围的图像 |
-| `margin_mm` | 以毫米计，实际范围还受 `convert.max_width` 和 `max_height` 限制 |
-| `allow_upscale` | 是否允许放大小图，默认开启 |
-| `detect_content` | 默认开启。关闭后按页面宽高判断，并保留原版面偏移 |
-| `auto_crop` | 默认关闭。开启后所有非空页均在缩放前去除纯白外边 |
+| 自动方向 | 逐页校正图片和 PDF 的旋转，分析实际内容。内容横向的发票放到横向 A4 上。空白、极小或近方形的内容沿用原页方向。可手动指定横向或纵向。 |
+| 缩放和边距 | 默认等比例适合纸张并居中，预留 10 毫米边距。“仅缩小”限制放大。高级排版可以控制内容识别、外围白边和小图放大。 |
+| 每面页数 | 1、2 或 4 页。自动模式下，两页横向原件上下排在纵向 A4 上，两页纵向原件左右排在横向 A4 上。4 页按两行两列排列。 |
+| 单双面 | 支持单面、长边翻转、短边翻转。双面按所选顺序将相邻且方向相同的两个面配成一张，可以跨文件。方向不同时另起一张。 |
+| 份数与色彩 | 每张连续输出 1 至 99 份，多张文件不会按整套分组。支持打印机默认、彩色和黑白，实际能力取决于 Windows 驱动。 |
 
-## 使用
+导出 PDF 时，每个排版完成的纸面对应一页。导出保留预览的方向、缩放、拼版和灰度，不重复份数，也不插入双面留空的背面。页面以图像保存，原 PDF 的可选文字、链接等不会保留。请保留原件。
 
-```bash
-print-bridge --dry-run /path/to/file-or-directory
-print-bridge --dry-run --keep-work --orientation auto --scale fit /path/to/file.pdf
-print-bridge /path/to/file-or-directory
-print-bridge --printer office-ricoh /path/to/file-or-directory
+### 快捷键
+
+| 快捷键 | 操作 |
+| --- | --- |
+| ⌘O / ⌘R | 添加文件或文件夹 / 重新生成预览 |
+| ⌘← / ⌘→ | 上一页 / 下一页，拼版时按纸面浏览 |
+| ⌘0 / ⌘1 | 适合整页 / 适合宽度 |
+| ⌃⌘S | 显示或隐藏页面列表 |
+| ⌘, | 打开设置 |
+| ⌘S / ⌘P | 导出 PDF / 打开打印确认页 |
+
+## 在客户端管理打印机
+
+点击工具栏齿轮或按 **⌘,**。用左下角的加号添加打印机，可以设置多台、重命名、删除和指定默认项。点“保存”后设置生效，点“取消”放弃本次编辑。编辑或重命名当前打印机时会保留选择。删除当前打印机或明确更改默认项时会切换到新的默认打印机。
+
+- **连接**中填写 Windows 主机、SSH 端口（默认 22）、用户名、密码、Windows 打印队列的完整名称、可写的 Windows 目录和超时时间。Windows 需要启用 OpenSSH 的 SFTP 子系统，且该账号可以使用目标队列和驱动。只做本机预览时，连接信息可以留空。
+- **主机指纹**留空时使用 SSH 的 `known_hosts` 校验主机，也可以从可信渠道核对后填写 `SHA256:…` 指纹。主机身份不匹配时会停止连接。
+- **作业核验**可以填写理光 Web Image Monitor 的 HTTP 或 HTTPS 根地址和作业历史路径。留空时只报告中转提交结果。
+- **默认排版**保存该打印机的方向、缩放、边距和内容识别偏好。**渲染**可以调整 PDF 分辨率、JPEG 质量、图像上限和 A4 画布像素尺寸。主窗口中的本次打印选项可用“恢复默认”重置。
+
+### 本地保存
+
+所有设置都通过客户端编辑。应用旁已有 `config` 文件夹时使用其中的 `config.json`，方便把应用和设置一并保存在专用目录。其他位置使用 `~/Library/Application Support/Print Bridge/config.json`。移动应用时请留意存储位置的变化。
+
+密码通过 CryptoKit 使用 AES-256-GCM 加密，密文按打印机分别保存。密钥与密文保存在**同一个文件**，无需钥匙串、环境变量或外部密钥文件。每次保存都会生成新密钥，校验写入内容后原子替换文件。连接信息未变时，密码留空沿用原值。更换中转主机、端口或账号需要重新输入密码。同时清空主机和用户名并保存会移除这台打印机的密码。某条密码无法读取时，这台打印机仍可用于预览，重新输入密码并保存后即可恢复发送。
+
+**拥有整个设置文件的人可以还原密码。** 请将文件视为凭据，保持仅当前用户可读写（`0600`）。避免把它放进代码仓库、日志、截图或共享备份。
+
+## 提交和核验
+
+客户端核对预览图后，经 SSH/SFTP 上传，逐个关闭文件并核对大小。文件全部上传成功才会调用 Windows PowerShell 和 `System.Drawing.Printing`。每张纸对应一个 Windows 作业。上传失败时本批不会开始打印。
+
+- **已提交**表示 Windows 已接受作业。配置核验地址后，客户端最多查询 6 次设备记录，按作业名、用户和“打印完成”状态核对。
+- **设备已确认打印完成**表示每项作业都有匹配的完成记录。
+- 出现**提交状态未知**、部分成功或核验失败时，请先检查作业号、队列和设备历史，避免重复出纸。“重新核验”只查询提交时的设备和原批次，不会发送新的打印作业。若提示中转目录可能有残留，待作业结束后再检查相应批次的文件。
+
+## 开发与离线验证
+
+界面使用 SwiftUI 与 AppKit。Swift 在同一个进程内完成预览、导出、设置和中转控制。Core Graphics 和 Image I/O 负责渲染，SSH 与 SFTP 使用随应用打包的 libssh 和 libcrypto。运行客户端无需额外的命令行程序。
+
+在 macOS 上使用 Xcode Command Line Tools、Homebrew 的 `libssh`（链接 OpenSSL）进行开发。从仓库根目录执行以下命令，构建目标必须尚不存在。
+
+```sh
+desktop/test.sh
+desktop/build.sh "$PWD/Print Bridge.app"
+codesign --verify --deep --strict "Print Bridge.app"
 ```
 
-参数：
+测试使用临时设置、模拟传输、回环地址上的测试 SSH 服务和模拟设备历史，不读取实际打印机配置，不执行 Windows 打印指令。测试覆盖设置加密、选页、排版、拼版、窗口状态、Windows 作业生成、设备历史解析、SSH 传输和引擎协作。
 
-- --dry-run：只转换并列出任务
-- --printer：按配置中的打印机名称选择配置
-- --no-verify：跳过打印机作业历史校验
-- --verify-tries：校验次数，默认 6
-- --json：输出 JSON
-- --keep-work：保留临时转换文件
-
-## 安全
-
-仓库不含真实账号、密码和内网地址。请将真实配置保存在仓库外。
+构建脚本按本机架构打包并做本地签名，最低系统版本取 macOS 14 与所链接动态库要求中的较高者。第三方许可证随应用放在 `Contents/Resources/Licenses`。这是本机构建流程，未包含公证或公开分发步骤。
